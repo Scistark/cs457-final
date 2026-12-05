@@ -10,6 +10,7 @@ Connecting again with the same name resumes the game (STATE_RESUME).
 """
 import argparse
 import json
+import signal
 import socket
 import threading
 import time
@@ -168,6 +169,10 @@ def on_move(player, payload):
     """Validate and apply a MOVE, then send STATE_UPDATE or GAME_OVER."""
     global current_turn
     with lock:
+        if state == "WAITING_FOR_RECONNECT":
+            error(player["sock"], "GAME_PAUSED",
+                  "Opponent disconnected - waiting for them to reconnect")
+            return
         if state != "PLAYER_TURN":
             return
         if player["num"] != current_turn:
@@ -298,6 +303,10 @@ def main():
     server.listen()
     print(f"[SERVER] Listening on 0.0.0.0:{args.port}")
     set_state("WAITING_FOR_PLAYERS")
+
+    # Ctrl+Z would only pause (suspend) the process and leave its socket
+    # open. Treat it like Ctrl+C so the program really exits.
+    signal.signal(signal.SIGTSTP, signal.default_int_handler)
 
     try:
         while True:
