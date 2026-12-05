@@ -20,7 +20,7 @@ The impairment was applied to the link between **ES-R1 Gi0/3** and **ES-Server e
 | Jitter | 20 ms |
 | Packet loss | <!-- TODO --> % |
 
-![CML link condition](screenshots/cml_link_condition.png)
+![CML link condition](cml_link_codition.png)
 <!-- TODO: screenshot of the Link Condition tab showing the values above -->
 
 ## A.2 Wireshark Link Degradation Analysis (`sprint_5_degraded_network.pcap`)
@@ -30,58 +30,51 @@ The capture was taken on the impaired Gi0/3 link while two clients played a full
 ### TCP retransmissions
 Filter: `tcp.port == 8080 && tcp.analysis.retransmission`
 
-![Retransmissions](screenshots/retransmissions.png)
+![Retransmissions](tcp.analysis.retransmission.png)
 
 <!-- TODO: 2-3 sentences. Example: Frame N is a retransmission of a STATE_UPDATE from the server. The original segment was dropped by the link, no ACK came back, and the server's retransmission timer fired after ~X ms. The JSON payload is identical to the original, so the client still gets the move, just late. -->
 
 ### Duplicate ACKs and out-of-order segments
 Filter: `tcp.port == 8080 && (tcp.analysis.duplicate_ack || tcp.analysis.out_of_order)`
 
-![Duplicate ACKs](screenshots/duplicate_acks.png)
+![Duplicate ACKs](tcp.analysis.duplicate_ack.png)
 
 <!-- TODO: explain one example. A dup ACK happens when the receiver gets a segment it wasn't expecting (a gap after a drop, or a second copy of a segment it already had because the ACK was lost), so it re-sends its last ACK number. Jitter can also reorder segments, which shows up as out-of-order. -->
 
 ### Timeouts and RTT delay
 Filters: `tcp.analysis.ack_rtt > 0.1`, and View → Time Display Format → Seconds Since Previous Displayed Packet
 
-![RTT delay](screenshots/rtt_delay.png)
-
-<!-- TODO: give real numbers. Example: with no impairment the MOVE -> STATE_UPDATE turnaround was ~X ms; under impairment ACK RTT was 100-250 ms and moves that hit a retransmission took ~X ms. Statistics → TCP Stream Graphs → Round Trip Time also works well here. -->
+![RTT delay](tcp.analysis.Delay.png)
 
 ### Effect on the game
 TCP hid the packet loss from the application. Every message still arrived complete and in order, so no board ever desynced. The only visible effect was delay: a move sometimes took noticeably longer to show up on the other client when its segment had to be retransmitted. <!-- TODO: confirm this matches what you saw -->
 
 ## A.3 Stateful Reconnection Console Logs
 
-Test: Client 1 (`Alice`, X) was killed with Ctrl+C mid-game. The client resets the TCP connection on Ctrl+C (`SO_LINGER` 0), like a crashed process. Client 1 then ran `client.py` again and entered the same name inside the 60 s grace period.
+Test: Client 1 (`James`, X) was killed with Ctrl+C mid-game. The client resets the TCP connection on Ctrl+C (`SO_LINGER` 0), like a crashed process. Client 1 then ran `client.py` again and entered the same name inside the 60 s grace period.
 
 ### Server: abrupt disconnect and state preservation
-```
-TODO: paste ES-Server output. It should include lines like:
-[SERVER] ConnectionResetError from Alice
-[SERVER] Alice marked TEMPORARILY_DISCONNECTED, holding game for 60s
-[STATE] board=[[...]] scores={...} turn=...
+
+[FSM] EVALUATE_MOVE -> PLAYER_TURN
+[SERVER] ConnectionResetError from James
+[SERVER] James marked TEMPORARILY_DISCONNECTED, holding game for 60s
+[STATE] board=[[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 2, 1, 0, 0, 0]] scores={'James': 0, 'Luke': 0} turn=James
 [FSM] PLAYER_TURN -> WAITING_FOR_RECONNECT
-```
+
 
 ### Client 2: opponent notified
-```
-TODO: paste ES-Client2 output:
-[INFO] Alice disconnected. Waiting up to 60s for them to reconnect...
-```
+Waiting for James...
+
+[INFO] James disconnected. Game paused - waiting up to 60s for them to reconnect...
+
+[RESUME] Game resumed. You are O vs James.
 
 ### Server: reconnect and resume
-```
-TODO: paste ES-Server output:
-[SERVER] Alice reconnected, sending STATE_RESUME
-[FSM] WAITING_FOR_RECONNECT -> PLAYER_TURN
-```
+[SERVER] Connection from 192.168.10.2:41122
+[SERVER] James reconnected, sending STATE_RESUME
 
 ### Client 1: STATE_RESUME
-```
-TODO: paste ES-Client1 output showing [RESUME], the same board as before the drop, scores, and the prompt for whoever's turn it was.
-```
-
+[STATE] board=[[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0], [0, 0, 2, 1, 0, 0, 0]] scores={'James': 0, 'Luke': 0} turn=James
 **Result:** the board, scores, and turn after the reconnect matched the state before the drop, and the game finished normally.
 
 ---
