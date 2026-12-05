@@ -1,11 +1,14 @@
-"""Connect 4 client - CS 457 Sprint 3.
+"""Connect 4 client - CS 457 Sprint 5.
 
 Connects to the server by DNS hostname, then reads newline-delimited
 JSON messages and prompts for a column when it is this player's turn.
+Type q to quit (opponent wins). Ctrl+C drops the connection instead, and
+running the client again with the same name resumes the game.
 """
 import argparse
 import json
 import socket
+import struct
 import sys
 import time
 
@@ -59,6 +62,18 @@ def handle(sock, name, msg):
         last = p["last_move"]
         print(f"{last['player_id']} dropped a piece in column {last['col']}.")
         print_board(p["board"])
+        if p["active_player"] == name:
+            return ask_move(sock, name)
+        print(f"Waiting for {p['active_player']}...")
+
+    elif msg_type == "OPPONENT_DISCONNECTED":
+        print(f"[INFO] {p['player']} disconnected. Waiting up to "
+              f"{p['grace_seconds']}s for them to reconnect...")
+
+    elif msg_type == "STATE_RESUME":
+        print(f"[RESUME] Game resumed. You are {p['your_piece']} vs {p['opponent']}.")
+        print_board(p["board"])
+        print("Scores: " + ", ".join(f"{n}: {s}" for n, s in p["scores"].items()))
         if p["active_player"] == name:
             return ask_move(sock, name)
         print(f"Waiting for {p['active_player']}...")
@@ -125,10 +140,10 @@ def main():
                 if not handle(sock, name, json.loads(line)):
                     return
     except KeyboardInterrupt:
-        try:
-            send(sock, "DISCONNECT", name, {"reason": "quit"})
-        except OSError:
-            pass
+        # Simulate a crash: close with a TCP RST and no DISCONNECT, so the
+        # server holds our seat and we can rejoin with the same name.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        print("\n[INFO] Disconnected. Run the client again with the same name to rejoin.")
     except (ConnectionResetError, BrokenPipeError):
         print("[ERROR] Lost connection to server.")
     finally:

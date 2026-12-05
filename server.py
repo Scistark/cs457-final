@@ -1,8 +1,12 @@
-"""Connect 4 server - CS 457 Sprint 3.
+"""Connect 4 server - CS 457 Sprint 5.
 
 One thread per client. A single lock protects the board, turn, scores,
 and FSM state so two threads can never process moves at the same time.
 Messages are newline-delimited JSON (see docs/protocol_blueprint.md).
+
+If a socket drops mid-game without a DISCONNECT message, the player is
+marked TEMPORARILY_DISCONNECTED and the game is held for GRACE_SECONDS.
+Connecting again with the same name resumes the game (STATE_RESUME).
 """
 import argparse
 import json
@@ -11,11 +15,12 @@ import threading
 import time
 
 ROWS, COLS = 6, 7
+GRACE_SECONDS = 60
 
 # Shared game state (always accessed while holding `lock`)
 lock = threading.Lock()
 state = "INIT"
-players = []        # [{"sock": socket, "name": str, "num": 1 or 2}]
+players = []        # [{"sock", "name", "num", "status", "timer"}]
 board = []
 current_turn = 1
 scores = {}         # player name -> wins
@@ -41,7 +46,8 @@ def send(sock, msg_type, payload):
 def broadcast(msg_type, payload):
     """Send the same message to every connected player."""
     for p in players:
-        send(p["sock"], msg_type, payload)
+        if p["sock"]:
+            send(p["sock"], msg_type, payload)
 
 
 def error(sock, code, message):
@@ -90,9 +96,11 @@ def end_game(winner):
 
     set_state("CLEANUP")
     for p in players:
+        if p["timer"]:
+            p["timer"].cancel()
         try:
             p["sock"].shutdown(socket.SHUT_RDWR)  # wakes that client's thread
-        except OSError:
+        except (OSError, AttributeError):
             pass
     players.clear()
     set_state("WAITING_FOR_PLAYERS")
@@ -104,11 +112,16 @@ def on_connect(sock, name):
     """Add a player. Start the game once two players have joined."""
     global board, current_turn
     with lock:
+        for p in players:
+            if p["name"] == name and p["status"] == "TEMPORARILY_DISCONNECTED":
+                return reconnect(p, sock)
+
         if len(players) >= 2:
             error(sock, "ROOM_FULL", "Game already has 2 players")
             return None
 
-        player = {"sock": sock, "name": name, "num": len(players) + 1}
+        player = {"sock": sock, "name": name, "num": len(players) + 1,
+                  "status": "CONNECTED", "timer": None}
         players.append(player)
         scores.setdefault(name, 0)
         print(f"[SERVER] {name} joined as Player {player['num']}")
@@ -131,6 +144,24 @@ def on_connect(sock, name):
             })
         set_state("PLAYER_TURN")
         return player
+
+
+def reconnect(player, sock):
+    """Attach a returning player's new socket and resume the game."""
+    print(f"[SERVER] {player['name']} reconnected, sending STATE_RESUME")
+    player["timer"].cancel()
+    player.update(sock=sock, status="CONNECTED", timer=None)
+    set_state("PLAYER_TURN")
+    for p in players:
+        opp = players[2 - p["num"]]
+        send(p["sock"], "STATE_RESUME", {
+            "your_piece": "X" if p["num"] == 1 else "O",
+            "opponent": opp["name"],
+            "board": board,
+            "scores": scores,
+            "active_player": players[current_turn - 1]["name"],
+        })
+    return player
 
 
 def on_move(player, payload):
@@ -172,17 +203,44 @@ def on_move(player, payload):
         })
 
 
-def on_disconnect(player):
-    """Remove a player. If mid-game, the opponent wins by forfeit."""
+def on_disconnect(player, sock, abrupt):
+    """Handle a closed socket.
+
+    Lobby: remove the player. Quit (DISCONNECT): opponent wins.
+    Abrupt drop mid-game: hold the game for GRACE_SECONDS.
+    """
     with lock:
-        if player not in players:      # already cleaned up by end_game
+        # Skip if already cleaned up by end_game or replaced by a reconnect
+        if player not in players or player["sock"] is not sock:
             return
-        print(f"[SERVER] {player['name']} disconnected")
-        if len(players) == 2:
-            other = players[0] if players[1] is player else players[1]
-            end_game(other)
-        else:
+        if len(players) < 2:
             players.remove(player)
+            return
+        other = players[2 - player["num"]]
+        if not abrupt or other["status"] != "CONNECTED":
+            end_game(other)
+            return
+
+        player.update(sock=None, status="TEMPORARILY_DISCONNECTED")
+        player["timer"] = threading.Timer(GRACE_SECONDS, grace_expired,
+                                          args=(player,))
+        player["timer"].daemon = True
+        player["timer"].start()
+        print(f"[SERVER] {player['name']} marked TEMPORARILY_DISCONNECTED, "
+              f"holding game for {GRACE_SECONDS}s")
+        print(f"[STATE] board={board} scores={scores} "
+              f"turn={players[current_turn - 1]['name']}")
+        set_state("WAITING_FOR_RECONNECT")
+        send(other["sock"], "OPPONENT_DISCONNECTED", {
+            "player": player["name"], "grace_seconds": GRACE_SECONDS})
+
+
+def grace_expired(player):
+    """Player did not come back in time: the opponent wins by forfeit."""
+    with lock:
+        if player in players and player["status"] == "TEMPORARILY_DISCONNECTED":
+            print(f"[SERVER] {player['name']} did not reconnect in time")
+            end_game(players[2 - player["num"]])
 
 
 # ---------- Per-client thread ----------
@@ -191,6 +249,7 @@ def handle_client(sock):
     """Read newline-framed JSON from one client and dispatch each message."""
     buffer = ""
     player = None
+    abrupt = True
     try:
         while True:
             data = sock.recv(1024)
@@ -215,12 +274,15 @@ def handle_client(sock):
                 elif msg_type == "MOVE" and player:
                     on_move(player, payload)
                 elif msg_type == "DISCONNECT":
+                    abrupt = False
                     return
-    except (ConnectionResetError, BrokenPipeError, OSError):
-        pass                           # abrupt disconnect
+    except (ConnectionResetError, BrokenPipeError) as e:
+        print(f"[SERVER] {type(e).__name__} from {player['name'] if player else 'client'}")
+    except OSError:
+        pass
     finally:
         if player:
-            on_disconnect(player)
+            on_disconnect(player, sock, abrupt)
         sock.close()
 
 
