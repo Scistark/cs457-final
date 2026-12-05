@@ -77,4 +77,12 @@ the score.
 
 ## 4. Sequence Diagram
 
-See [sequence_diagram.md](sequence_diagram.md).
+See [docs/sequence_diagram.md](docs/sequence_diagram.md).
+## 5. Sprint 5 Update: Reconnection and Thread Safety
+
+Stateful reconnect adds two more things that touch shared state:
+
+- **Grace timers.** When a socket drops mid-game, the dropped player's worker thread marks the seat `TEMPORARILY_DISCONNECTED` and starts a `threading.Timer`. If the timer fires, it runs on its own thread, so it takes the same global lock before checking the seat and ending the game. `end_game()` cancels any running timers so a timer can't affect the next game.
+- **Seat re-attach.** The returning player's CONNECT is handled by a new worker thread. Under the lock it finds the disconnected seat by name, swaps in the new socket, cancels the timer, and sends `STATE_RESUME` to both players.
+
+Each worker thread passes its own socket to `on_drop()`. The server only treats the drop as real if that socket is still the seat's current socket (`player["sock"] is sock`). This stops an old thread that exits late from marking a player disconnected after they have already reconnected on a new socket.
