@@ -5,7 +5,7 @@ A two-player console Connect 4 game over TCP, built over six sprints for CS 457 
 **Student:** Eli Schneckloth
 
 ## Features
-- Custom application protocol: newline-delimited JSON over TCP ([sprint_1_protocol.md](sprint_1_protocol.md))
+- Custom application protocol: newline-delimited JSON over TCP ([docs/protocol_blueprint.md](docs/protocol_blueprint.md))
 - Server-side move validation, turn enforcement, win and draw detection, and score tracking
 - Multithreaded server: one worker thread per client, one global lock around shared game state
 - DNS hostname resolution with a clear error if the name can't be resolved
@@ -62,11 +62,11 @@ R1 resolves `server.schneckloth.edu` to 192.168.20.100 with `ip dns server` and 
 |---|---|
 | `server.py` | Game server: threads, FSM, game logic, reconnect handling |
 | `client.py` | Console client: DNS lookup, board rendering, input |
-| `sprint_0_sow.md` | Statement of Work (Sprint 0) |
-| `sprint_1_protocol.md` | Application protocol blueprint (Sprint 1, updated in Sprint 5) |
-| `sprint_1_fsm.md` | Server finite state machine (Sprint 1, updated in Sprint 5) |
-| `sprint_2_concurrency.md` | Concurrency design (Sprint 2, updated in Sprint 5) |
-| `docs/sequence_diagram.md` | Move validation sequence diagram |
+| `sow_template (2).md` | Statement of Work (Sprint 0) |
+| `docs/protocol_blueprint.md` | Application protocol blueprint (Sprint 1) |
+| `docs/fsm_specification.md` | Server finite state machine (Sprint 1) |
+| `docs/concurrency_design.md` | Concurrency design (Sprint 2) |
+| `docs/sequenceDiagram.md` | Move validation sequence diagram |
 | `docs/ai_prompts.md` | AI prompting strategy (Sprint 3) |
 | `Sprint 3.pdf` | Sprint 3 submission |
 | `sprint_4_topology.yaml` | Exported CML topology (Sprint 4) |

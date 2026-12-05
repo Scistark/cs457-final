@@ -11,8 +11,6 @@
 | ERROR | S → C | Server sends retry message if client was invalid or data was currupted |
 | DISCONNECT | C → S | Client tells server it intends on leaving |
 | GAME_OVER | S → both |Server updates clients with a win/loss tie |
-| OPPONENT_DISCONNECTED | S → C | (Sprint 5) Opponent's socket dropped; game is paused for the grace period |
-| STATE_RESUME | S → both | (Sprint 5) Full board, scores, and turn sent after a player reconnects |
 
 ## Message Schemas
 
@@ -163,7 +161,7 @@ Game's done. Says who won or if it's a draw, then the server resets.
 
 * Wire:
 ```
-{"msg_type":"GAME_OVER","player_id":"SERVER","payload":{"result":"WIN","winner":"Alice","board":[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[1,1,1,1,2,2,2]],"scores":{"Alice":1,"Bob":0}},"timestamp":1727000050}\n
+{"msg_type":"GAME_OVER","player_id":"SERVER","payload":{"result":"WIN","winner":"Alice","board":[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[1,1,1,1,2,2,2]]},"timestamp":1727000050}\n
 ```
 * JSON Structure:
 ```json
@@ -173,53 +171,9 @@ Game's done. Says who won or if it's a draw, then the server resets.
   "payload": {
     "result": "WIN",        // string, win/draw
     "winner": "Alice",      // string, or null on draw
-    "board": [[...]],       // 6x7 int array
-    "scores": {"Alice": 1, "Bob": 0}  // wins per player name
+    "board": [[...]]        // 6x7 int array
   },
   "timestamp": 1727000050
-}
-```
-
-### OPPONENT_DISCONNECTED (server → client) — Sprint 5
-Sent to the player who is still connected when the other player's socket drops without a DISCONNECT message.
-
-* Wire:
-```
-{"msg_type":"OPPONENT_DISCONNECTED","player_id":"SERVER","payload":{"player":"Alice","grace_seconds":60},"timestamp":1727000060}\n
-```
-* JSON Structure:
-```json
-{
-  "msg_type": "OPPONENT_DISCONNECTED",
-  "player_id": "SERVER",
-  "payload": {
-    "player": "Alice",       // string, who dropped
-    "grace_seconds": 60      // int, how long the seat is held
-  },
-  "timestamp": 1727000060
-}
-```
-
-### STATE_RESUME (server → both) — Sprint 5
-Sent to both players after a reconnect. Each player gets their own copy (`your_piece` and `opponent` differ). It carries everything needed to redraw the game.
-
-* Wire:
-```
-{"msg_type":"STATE_RESUME","player_id":"SERVER","payload":{"your_piece":"X","opponent":"Bob","board":[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,1,2,0,0]],"scores":{"Alice":0,"Bob":0},"active_player":"Alice"},"timestamp":1727000070}\n
-```
-* JSON Structure:
-```json
-{
-  "msg_type": "STATE_RESUME",
-  "player_id": "SERVER",
-  "payload": {
-    "your_piece": "X",                // string
-    "opponent": "Bob",                // string
-    "board": [[...]],                 // 6x7 int array
-    "scores": {"Alice": 0, "Bob": 0}, // wins per player name
-    "active_player": "Alice"          // whose turn it is
-  },
-  "timestamp": 1727000070
 }
 ```
 
@@ -243,25 +197,17 @@ this would be one message as it ends in \n
 3. leftover the leftovers wait in the buffer until another /n comes through signaling that the whole json object has been recived
 
 ## Connection Termination
-### Graceful disconnect (player quits)
-- Client sends DISCONNECT (typing `q`). If a game is in progress, the other player wins right away.
+### Graceful disconnect
+- Client sends DISCONNECT before leaving. If a game is in progress, the other player wins.
+- TCP FIN: client closes normally, so recv() gets 0 bytes (EOF). Server checks if not data and treats it as a disconnect. Without this check the loop runs forever.
 
-### Abrupt disconnect (Sprint 5: stateful reconnect)
-- The client crashes, the terminal is closed, Ctrl+C is pressed, or the network drops. No DISCONNECT is sent.
-- The server sees one of these on the client's socket and does not crash:
-  - `ConnectionResetError`: peer sent a TCP RST (crashed process)
-  - `BrokenPipeError`: server tried to send to a socket that is already closed
-  - `recv()` returns 0 bytes (EOF) without a DISCONNECT message first
-- In the lobby (only 1 player), the player is just removed.
-- Mid-game, the server:
-  1. Marks the player `TEMPORARILY_DISCONNECTED` and keeps the board, scores, and turn in memory.
-  2. Sends `OPPONENT_DISCONNECTED` to the other player and moves the FSM to `WAITING_FOR_RECONNECT`. Moves sent while paused are ignored.
-  3. Starts a 60 second grace timer (`GRACE_SECONDS` in server.py).
+### Abrupt disconnect
+- client crashes or the network drops, so there's no clean close.
+- Server catches these errors so it doesn't crash:
+  - ConnectionResetError: client died
+  - BrokenPipeError: tried to send to a closed client
 
-### Reconnection handshake
-1. The returning player runs `client.py` again and enters the **same player name**, which is sent in a normal `CONNECT`.
-2. The server matches the name to the held seat, attaches the new socket, and cancels the grace timer.
-3. The server sends `STATE_RESUME` to both players and the FSM goes back to `PLAYER_TURN`.
-
-### Grace period expires
-- If the player has not reconnected when the timer fires, the opponent wins by forfeit (`GAME_OVER`) and the server resets for the next game.
+### What the server does For any disconnect
+- Other player wins (if mid-game)
+- Close the socket
+- Reset and wait for new players

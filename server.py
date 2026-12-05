@@ -2,7 +2,7 @@
 
 One thread per client. A single lock protects the board, turn, scores,
 and FSM state so two threads can never process moves at the same time.
-Messages are newline-delimited JSON (see sprint_1_protocol.md).
+Messages are newline-delimited JSON (see docs/protocol_blueprint.md).
 
 If a socket drops mid-game without a DISCONNECT message, the player is
 marked TEMPORARILY_DISCONNECTED and the game is held for GRACE_SECONDS.
